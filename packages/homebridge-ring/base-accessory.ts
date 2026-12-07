@@ -97,27 +97,39 @@ export abstract class BaseAccessory<T extends { name: string }> {
     let setRequestId = 0,
       lastReported: U | undefined
 
-    onCachedValue.subscribe((value) => {
-      lastReported = value
-      characteristic.updateValue(value)
+    onCachedValue.subscribe({
+      next: (value) => {
+        lastReported = value
+        characteristic.updateValue(value)
+      },
+      error: (e) => {
+        // Without this, rxjs rethrows the error as an uncaught exception,
+        // which can crash Homebridge. Keep the last value shown instead.
+        logError(
+          `Could not update ${this.device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+        )
+      },
     })
 
     if (requestUpdate) {
       // Only register for GET if an async request should be made to get an updated value
-      onCachedValue.pipe(take(1)).subscribe(() => {
-        // allow GET once a value is cached
-        characteristic.on(
-          CharacteristicEventTypes.GET,
-          async (callback: CharacteristicGetCallback) => {
-            try {
-              const value = await firstValueFrom(onCachedValue)
-              callback(null, value)
-              requestUpdate()
-            } catch (e: any) {
-              callback(e)
-            }
-          },
-        )
+      onCachedValue.pipe(take(1)).subscribe({
+        error: () => {}, // already logged by the subscription above
+        next: () => {
+          // allow GET once a value is cached
+          characteristic.on(
+            CharacteristicEventTypes.GET,
+            async (callback: CharacteristicGetCallback) => {
+              try {
+                const value = await firstValueFrom(onCachedValue)
+                callback(null, value)
+                requestUpdate()
+              } catch (e: any) {
+                callback(e)
+              }
+            },
+          )
+        },
       })
     }
 
@@ -132,6 +144,9 @@ export abstract class BaseAccessory<T extends { name: string }> {
           Promise.resolve()
             .then(() => setValue(newValue as U))
             .catch((e) => {
+              logError(
+                `Could not change ${this.device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+              )
               logError(e)
               // show what Ring last reported, unless a newer request exists
               if (requestId === setRequestId && lastReported !== undefined) {
