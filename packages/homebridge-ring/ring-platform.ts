@@ -351,6 +351,8 @@ export class RingPlatform implements DynamicPlatformPlugin {
       logInfo(`  locationId: ${location.id} - ${location.name}`)
     })
 
+    const seenUuids = new Set<string>()
+
     await Promise.all(
       locations.map(async (location) => {
         const devices = await location.getDevices(),
@@ -419,6 +421,7 @@ export class RingPlatform implements DynamicPlatformPlugin {
           ({ deviceType, device, isCamera, id, name, AccessoryClass }) => {
             const uuid = hap.uuid.generate(debugPrefix + id),
               displayName = debugPrefix + name
+            seenUuids.add(uuid)
 
             if (!AccessoryClass) {
               if (!ignoreHiddenDeviceTypes.includes(deviceType)) {
@@ -495,6 +498,16 @@ export class RingPlatform implements DynamicPlatformPlugin {
         )
       }),
     )
+
+    // Log only: help someone whose hideDeviceIds entry never matches anything
+    // (a typo, a short Ring id instead of the long id, or a removed device).
+    ;(config.hideDeviceIds || [])
+      .filter((id) => !seenUuids.has(id))
+      .forEach((id) => {
+        this.log.warn(
+          `hideDeviceIds contains "${id}", which matches no device. Use the long id shown in the "Hidden accessory" or "Configured ..." log lines.`,
+        )
+      })
 
     if (platformAccessories.length) {
       api.registerPlatformAccessories(
