@@ -39,7 +39,7 @@ Then restart Homebridge.
 
 Things to know:
 
-- **Camera streaming:** the `ffmpeg-for-homebridge` dependency downloads its own ffmpeg at install time. Recent npm versions may skip that install step. If cameras show "No Response" when streaming, run `npm rebuild ffmpeg-for-homebridge` in the same folder, or set `ffmpegPath` in the plugin settings.
+- **Camera streaming:** the `ffmpeg-for-homebridge` dependency fetches its own ffmpeg when installed. In a test install on macOS it was present and ran. On your Homebridge machine, check with `/var/lib/homebridge/node_modules/ffmpeg-for-homebridge/ffmpeg -version`; if it is missing, run `npm rebuild ffmpeg-for-homebridge` in the same folder or set `ffmpegPath` in the plugin settings.
 - **Version number:** the files report the same version as the published beta (`15.0.0-beta.0`), so the Homebridge UI may offer an "update" that would replace this build. Do not accept it until upstream publishes the fixes.
 - **Refresh token:** a token Ring has already rejected will not start working again. Create a new one yourself in the plugin settings ("Generate New Refresh Token"), save and restart.
 - **Going back:** reinstall from npm with `npm install homebridge-ring@latest` in the same folder.
