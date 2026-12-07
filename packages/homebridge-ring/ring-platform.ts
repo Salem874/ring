@@ -263,6 +263,9 @@ export class RingPlatform implements DynamicPlatformPlugin {
         await new Promise((resolve) => {
           setTimeout(resolve, wait * 60_000).unref()
         })
+        if (this.shuttingDown) {
+          return
+        }
         waitMinutes *= 2
       }
     }

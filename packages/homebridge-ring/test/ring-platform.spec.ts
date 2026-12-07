@@ -206,6 +206,25 @@ describe('RingPlatform', () => {
     }
   })
 
+  it('stops retrying when Homebridge shuts down during the wait', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations.mockRejectedValue(
+        Object.assign(new Error(''), { response: { status: 503 } }),
+      )
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+
+      homebridge.emit('shutdown')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not retry when retryConnectMinutes is not set', async () => {
     vi.useFakeTimers()
     try {
