@@ -328,10 +328,13 @@ export class RingPlatform implements DynamicPlatformPlugin {
       // Nothing has been built yet, so a later retry is safe
       if (isRingUnreachableError(e)) {
         e.safeToRetry = true
-        try {
-          ringApi.disconnect()
-        } catch {
-          // already disconnected
+        if (config.retryConnectMinutes) {
+          // a retry builds a new RingApi, so close this one first
+          try {
+            ringApi.disconnect()
+          } catch {
+            // already disconnected
+          }
         }
       }
       throw e

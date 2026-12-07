@@ -29,6 +29,7 @@ const configKeys = [
     'controlCenterDisplayName',
     'externalPorts',
     'retryConnectMinutes',
+    'showOfflineCameraFault',
   ],
   // In the TypeScript but deliberately not in the settings screen
   notInSchema = ['externalPorts', 'controlCenterDisplayName'],

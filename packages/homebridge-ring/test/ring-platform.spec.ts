@@ -255,6 +255,21 @@ describe('RingPlatform', () => {
     }
   })
 
+  it('only closes a failed first connection when a retry will follow', async () => {
+    const disconnect = vi.spyOn(RingApi.prototype, 'disconnect'),
+      serverError = () =>
+        Object.assign(new Error(''), { response: { status: 503 } })
+
+    getLocations.mockRejectedValue(serverError())
+    await expect(createPlatform().connectToApi()).rejects.toThrow()
+    expect(disconnect).not.toHaveBeenCalled()
+
+    await expect(
+      createPlatform({ retryConnectMinutes: 5 }).connectToApi(),
+    ).rejects.toThrow()
+    expect(disconnect).toHaveBeenCalledTimes(1)
+  })
+
   it('does not retry when retryConnectMinutes is not set', async () => {
     vi.useFakeTimers()
     try {

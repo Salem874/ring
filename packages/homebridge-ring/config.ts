@@ -34,6 +34,7 @@ export interface RingPlatformConfig extends RingApiOptions {
   showPanicButtons?: boolean
   disableLogs?: boolean
   retryConnectMinutes?: number
+  showOfflineCameraFault?: boolean
 }
 
 export function updateHomebridgeConfig(
