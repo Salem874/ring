@@ -225,6 +225,36 @@ describe('RingPlatform', () => {
     }
   })
 
+  it('retries from the newest token even when saving it to config.json failed', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations
+        .mockImplementationOnce(function (this: any) {
+          rmSync(configPath)
+          mkdirSync(configPath) // reading config.json now fails
+          this.restClient.onRefreshTokenUpdated.next({
+            newRefreshToken: 'rotated-token',
+          })
+          return Promise.reject(
+            Object.assign(new Error(''), { response: { status: 500 } }),
+          )
+        })
+        .mockResolvedValue([] as any)
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringContaining('Could not save the refreshed Ring token'),
+      )
+      expect(getLocations).toHaveBeenCalledTimes(2)
+      const retryApi = getLocations.mock.contexts[1] as any
+      expect(retryApi.restClient.refreshToken).toBe('rotated-token')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not retry when retryConnectMinutes is not set', async () => {
     vi.useFakeTimers()
     try {

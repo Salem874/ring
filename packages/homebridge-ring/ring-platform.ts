@@ -271,22 +271,29 @@ export class RingPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  // The refresh token as it is written in config.json right now. It can fall
+  // behind the newest token if a save fails, so it is tracked separately from
+  // this.config.refreshToken (the newest token, which a retry starts from).
+  private tokenInConfigFile?: string
+
   private persistRefreshTokens(ringApi: RingApi) {
-    let lastPersisted = this.config.refreshToken
+    this.tokenInConfigFile ??= this.config.refreshToken
 
     ringApi.onRefreshTokenUpdated.subscribe(({ newRefreshToken }) => {
-      if (!lastPersisted || newRefreshToken === lastPersisted) {
+      const inFile = this.tokenInConfigFile
+      if (!inFile || newRefreshToken === inFile) {
         return
       }
 
+      // Always remember the newest token in memory, even if saving it fails
+      this.config.refreshToken = newRefreshToken
+
       try {
         const replaced = updateHomebridgeConfig(this.api, (configContents) =>
-          configContents.replace(lastPersisted!, newRefreshToken),
+          configContents.replace(inFile, newRefreshToken),
         )
         if (replaced) {
-          lastPersisted = newRefreshToken
-          // a retry builds a new RingApi from config, so it must start from the saved token
-          this.config.refreshToken = newRefreshToken
+          this.tokenInConfigFile = newRefreshToken
         } else {
           this.log.warn(
             'Could not find the previous refresh token in config.json to replace. If Ring stops connecting, generate a new refresh token in the plugin settings.',
