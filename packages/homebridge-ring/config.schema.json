@@ -137,6 +137,47 @@
       "name": {
         "title": "Name",
         "type": "string"
+      },
+      "cameraOverrides": {
+        "title": "Per-Camera Overrides",
+        "type": "array",
+        "description": "Change the hide settings for individual cameras. A setting here wins over the matching global setting for that camera only. Empty by default (every camera follows the global settings).",
+        "items": {
+          "type": "object",
+          "properties": {
+            "deviceId": {
+              "title": "Camera ID",
+              "type": "string",
+              "description": "The long id shown in the Homebridge log on the 'Configured camera' line for this camera."
+            },
+            "hideLight": {
+              "title": "Hide Light",
+              "type": "boolean",
+              "description": "Overrides Hide Camera Light for this camera."
+            },
+            "hideSirenSwitch": {
+              "title": "Hide Siren Switch",
+              "type": "boolean",
+              "description": "Overrides Hide Camera Siren Switch for this camera."
+            },
+            "hideMotionSensor": {
+              "title": "Hide Motion Sensor",
+              "type": "boolean",
+              "description": "Overrides Hide Camera Motion Sensors for this camera."
+            },
+            "hideDoorbellSwitch": {
+              "title": "Hide Doorbell Programmable Switch",
+              "type": "boolean",
+              "description": "Overrides Hide Doorbell Programmable Switch for this camera."
+            },
+            "hideInHomeDoorbellSwitch": {
+              "title": "Hide In-Home Doorbell Switch",
+              "type": "boolean",
+              "description": "Overrides Hide In-Home Doorbell Switch for this camera."
+            }
+          },
+          "required": ["deviceId"]
+        }
       }
     },
     "required": ["refreshToken"]
@@ -231,6 +272,22 @@
         {
           "type": "help",
           "helpvalue": "<p>If you only want to display certain device types, you can specify a those device types here.  All other device types will be removed from HomeKit.  Example: security-panel to show your alarm, hp_cam_v1 to show floodlight cams.</p>"
+        },
+        {
+          "key": "cameraOverrides",
+          "type": "array",
+          "add": "Add Camera Override",
+          "items": [
+            {
+              "key": "cameraOverrides[].deviceId",
+              "placeholder": "Camera ID"
+            },
+            "cameraOverrides[].hideLight",
+            "cameraOverrides[].hideSirenSwitch",
+            "cameraOverrides[].hideMotionSensor",
+            "cameraOverrides[].hideDoorbellSwitch",
+            "cameraOverrides[].hideInHomeDoorbellSwitch"
+          ]
         }
       ]
     }
