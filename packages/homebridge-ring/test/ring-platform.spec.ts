@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -200,6 +201,118 @@ describe('RingPlatform', () => {
     expect(log.warn).toHaveBeenCalledWith(
       expect.stringContaining('is not in config.json when read back'),
     )
+  })
+
+  describe('token backup in .ring.json', () => {
+    const backupPath = () => join(storagePath, '.ring.json'),
+      rotate = (newRefreshToken: string) =>
+        (
+          getLocations.mock.contexts[0] as any
+        ).restClient.onRefreshTokenUpdated.next({ newRefreshToken }),
+      startToken = () =>
+        (getLocations.mock.contexts[0] as any).restClient.refreshToken
+
+    function writeBackup(backup: Record<string, unknown>) {
+      writeFileSync(
+        backupPath(),
+        JSON.stringify({ systemId: 'sys', ...backup }),
+      )
+    }
+
+    async function start() {
+      createPlatform()
+      homebridge.emit('didFinishLaunching')
+      await vi.waitFor(() => expect(getLocations).toHaveBeenCalled())
+    }
+
+    it('starts with the newer backup token when config.json still has the replaced one', async () => {
+      writeBackup({
+        refreshToken: 'token-c',
+        replacedRefreshToken: 'old-token',
+      })
+      await start()
+
+      expect(startToken()).toBe('token-c')
+      expect(readFileSync(configPath, 'utf8')).toBe(
+        '{"refreshToken":"token-c"}',
+      )
+      const lines = log.info.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(lines).toContain('using the newer backup')
+      expect(lines).toContain(tokenFingerprint('token-c'))
+      expect(lines).not.toContain('token-c')
+      expect(lines).not.toContain('old-token')
+    })
+
+    it('still starts with the newer token when config.json cannot be updated', async () => {
+      writeBackup({
+        refreshToken: 'token-c',
+        replacedRefreshToken: 'old-token',
+      })
+      rmSync(configPath)
+      mkdirSync(configPath) // reading it as a file now fails
+      await start()
+
+      expect(startToken()).toBe('token-c')
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('config.json could not be updated'),
+      )
+    })
+
+    it('does nothing when the backup does not replace the configured token', async () => {
+      writeBackup({
+        refreshToken: 'token-c',
+        replacedRefreshToken: 'some-other-token',
+      })
+      await start()
+
+      expect(startToken()).toBe('old-token')
+      expect(readFileSync(configPath, 'utf8')).toBe(
+        '{"refreshToken":"old-token"}',
+      )
+    })
+
+    it('ignores a corrupt backup, logs it once and carries on', async () => {
+      writeFileSync(backupPath(), '{not json')
+      await start()
+
+      expect(startToken()).toBe('old-token')
+      expect(
+        log.warn.mock.calls.filter((c) => String(c[0]).includes('.ring.json')),
+      ).toHaveLength(1)
+    })
+
+    it('ignores a backup with the wrong kind of values', async () => {
+      writeBackup({ refreshToken: 5, replacedRefreshToken: 'old-token' })
+      await start()
+
+      expect(startToken()).toBe('old-token')
+      expect(log.warn).toHaveBeenCalledTimes(1)
+    })
+
+    it('saves the newest token and the one it replaced, readable only by the owner, keeping the system id', async () => {
+      await createPlatform().connectToApi()
+      const systemId = JSON.parse(readFileSync(backupPath(), 'utf8')).systemId
+      rotate('token-b')
+
+      expect(JSON.parse(readFileSync(backupPath(), 'utf8'))).toEqual({
+        systemId,
+        refreshToken: 'token-b',
+        replacedRefreshToken: 'old-token',
+      })
+      expect(statSync(backupPath()).mode & 0o777).toBe(0o600)
+    })
+
+    it('keeps the backup even when config.json cannot be written', async () => {
+      await createPlatform().connectToApi()
+      rmSync(configPath)
+      mkdirSync(configPath)
+      rotate('token-b')
+
+      expect(JSON.parse(readFileSync(backupPath(), 'utf8'))).toMatchObject({
+        refreshToken: 'token-b',
+        replacedRefreshToken: 'old-token',
+      })
+    })
   })
 
   it('logs one plain instruction when Ring rejects the saved token', async () => {

@@ -130,28 +130,115 @@ function createSystemId() {
 
 interface RingContext {
   systemId: string
+  /** The newest Ring login token, kept as a backup in case config.json misses it. */
+  refreshToken?: string
+  /** The token that was in config.json when `refreshToken` replaced it. */
+  replacedRefreshToken?: string
+}
+
+function ringContextPath(homebridgeStoragePath: string) {
+  return join(homebridgeStoragePath, systemIdFileName)
+}
+
+/** Writes .ring.json so only its owner can read it (it holds a login token). */
+function writeRingContext(filePath: string, ringContext: RingContext) {
+  writeFileSync(filePath, JSON.stringify(ringContext), { mode: 0o600 })
+  // the mode above only applies to a new file, and is subject to umask
+  chmodSync(filePath, 0o600)
 }
 
 export function getSystemId(homebridgeStoragePath: string) {
-  const filePath = join(homebridgeStoragePath, systemIdFileName)
+  const filePath = ringContextPath(homebridgeStoragePath)
+  let existing: Partial<RingContext> = {}
 
   try {
-    const ringContext: RingContext = JSON.parse(
-      readFileSync(filePath).toString(),
-    )
-    if (ringContext.systemId) {
-      return ringContext.systemId
+    const ringContext = JSON.parse(readFileSync(filePath).toString())
+    if (ringContext && typeof ringContext === 'object') {
+      existing = ringContext
+      if (ringContext.systemId) {
+        return ringContext.systemId as string
+      }
     }
   } catch {
     // expect errors if file doesn't exist or is in a bad format
   }
 
+  // keep any saved token backup that sits in a file with no system id
   const systemId = createSystemId(),
-    ringContext: RingContext = { systemId }
+    ringContext: RingContext = { ...existing, systemId }
 
-  writeFileSync(filePath, JSON.stringify(ringContext))
+  writeRingContext(filePath, ringContext)
 
   return systemId
+}
+
+export interface RefreshTokenBackup {
+  refreshToken: string
+  replacedRefreshToken: string
+}
+
+/**
+ * Keeps a copy of the newest Ring login token in .ring.json, with the token it
+ * replaced, so a failed save to config.json can be repaired at the next start.
+ */
+export function saveRefreshTokenBackup(
+  homebridgeStoragePath: string,
+  backup: RefreshTokenBackup,
+) {
+  // makes sure the file exists and has a system id before adding to it
+  const systemId = getSystemId(homebridgeStoragePath),
+    filePath = ringContextPath(homebridgeStoragePath)
+  let existing: Partial<RingContext> = {}
+
+  try {
+    existing = JSON.parse(readFileSync(filePath).toString()) ?? {}
+  } catch {
+    // getSystemId has just written a good file, so this is not expected
+  }
+
+  writeRingContext(filePath, { ...existing, ...backup, systemId })
+}
+
+/**
+ * Reads the token backup from .ring.json. Returns undefined when there is no
+ * backup. Calls `onProblem` once when the file cannot be read or the backup in
+ * it is not usable, so the caller can log it.
+ */
+export function readRefreshTokenBackup(
+  homebridgeStoragePath: string,
+  onProblem?: () => void,
+): RefreshTokenBackup | undefined {
+  const filePath = ringContextPath(homebridgeStoragePath)
+  let text: string
+
+  try {
+    text = readFileSync(filePath).toString()
+  } catch (e: any) {
+    if (e?.code !== 'ENOENT') {
+      onProblem?.()
+    }
+    return undefined
+  }
+
+  try {
+    const { refreshToken, replacedRefreshToken } = JSON.parse(text) ?? {}
+    if (refreshToken === undefined && replacedRefreshToken === undefined) {
+      return undefined
+    }
+    if (
+      typeof refreshToken === 'string' &&
+      typeof replacedRefreshToken === 'string' &&
+      refreshToken &&
+      replacedRefreshToken
+    ) {
+      return { refreshToken, replacedRefreshToken }
+    }
+  } catch {
+    // falls through to the report below
+  }
+
+  onProblem?.()
+  return undefined
 }
 
 /**

@@ -31,6 +31,8 @@ import {
   debug,
   getSystemId,
   isConfigWritable,
+  readRefreshTokenBackup,
+  saveRefreshTokenBackup,
   tokenFingerprint,
   updateHomebridgeConfig,
 } from './config.ts'
@@ -203,6 +205,7 @@ export class RingPlatform implements DynamicPlatformPlugin {
       this.log.debug('didFinishLaunching')
       if (config.refreshToken) {
         this.checkConfigWritable()
+        this.useNewerBackupToken()
         this.log.info(
           `Using the Ring login token saved in config.json (fingerprint ${tokenFingerprint(config.refreshToken)})`,
         )
@@ -287,12 +290,63 @@ export class RingPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /**
+   * If config.json still holds a token that a newer one has replaced (the save
+   * to config.json failed, or the settings page wrote an old config back), use
+   * the newer token from the backup in .ring.json and try to fix config.json.
+   * The old token no longer works with Ring, so keeping it would mean a 401.
+   */
+  private useNewerBackupToken() {
+    const current = this.config.refreshToken,
+      backup = readRefreshTokenBackup(this.api.user.storagePath(), () =>
+        this.log.warn(
+          'Could not read the Ring login token backup in .ring.json, so it will not be used. This is only a problem if config.json holds an out-of-date token.',
+        ),
+      )
+
+    if (
+      !current ||
+      !backup ||
+      backup.replacedRefreshToken !== current ||
+      backup.refreshToken === current
+    ) {
+      return
+    }
+
+    const newer = backup.refreshToken,
+      note = `config.json holds an out-of-date Ring login token (fingerprint ${tokenFingerprint(current)}); using the newer backup (fingerprint ${tokenFingerprint(newer)}).`
+    this.config.refreshToken = newer
+
+    try {
+      updateHomebridgeConfig(this.api, (contents) =>
+        contents.split(current).join(newer),
+      )
+      this.log.info(`${note} config.json has been updated.`)
+    } catch {
+      this.log.warn(
+        `${note} config.json could not be updated, so this will happen again at the next restart.`,
+      )
+    }
+  }
+
   private persistRefreshTokens(ringApi: RingApi) {
     let lastPersisted = this.config.refreshToken
 
     ringApi.onRefreshTokenUpdated.subscribe(({ newRefreshToken }) => {
       if (!lastPersisted || newRefreshToken === lastPersisted) {
         return
+      }
+
+      // Keep a second copy first, so a failed save to config.json can be repaired at next start
+      try {
+        saveRefreshTokenBackup(this.api.user.storagePath(), {
+          refreshToken: newRefreshToken,
+          replacedRefreshToken: lastPersisted,
+        })
+      } catch {
+        this.log.warn(
+          'Could not save the backup copy of the Ring login token in .ring.json.',
+        )
       }
 
       try {
