@@ -71,4 +71,17 @@ export function getSystemId(homebridgeStoragePath: string) {
   return systemId
 }
 
+/**
+ * The device identity every Ring login from this plugin must use, so that the
+ * 'send code' and 'enter code' steps look like the same device to Ring.
+ */
+export function loginIdentity(homebridgeStoragePath?: string) {
+  return {
+    controlCenterDisplayName,
+    systemId: homebridgeStoragePath
+      ? getSystemId(homebridgeStoragePath)
+      : undefined,
+  }
+}
+
 export const debug = process.env.RING_DEBUG === 'true'
