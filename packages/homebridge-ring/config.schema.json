@@ -136,7 +136,8 @@
       },
       "name": {
         "title": "Name",
-        "type": "string"
+        "type": "string",
+        "description": "Only changes the name shown in front of this plugin's lines in the Homebridge log. Leave it as it is unless you want a different label."
       }
     },
     "required": ["refreshToken"]
