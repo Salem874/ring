@@ -50,6 +50,14 @@ import { Thermostat } from './thermostat.ts'
 import { UnknownZWaveSwitchSwitch } from './unknown-zwave-switch.ts'
 import { Intercom } from './intercom.ts'
 import { Valve } from './valve.ts'
+import type { StatusDevice } from './status-file.ts'
+import {
+  buildStatusFile,
+  classifyConnectError,
+  getPluginVersion,
+  readStatusFile,
+  writeStatusFile,
+} from './status-file.ts'
 
 const ignoreHiddenDeviceTypes: string[] = [
   RingDeviceType.RingNetAdapter,
@@ -206,6 +214,34 @@ export class RingPlatform implements DynamicPlatformPlugin {
     this.homebridgeAccessories[accessory.UUID] = accessory
   }
 
+  /**
+   * Writes homebridge-ring-devices.json for the settings page. A failure to
+   * write must never affect the plugin, so it is only logged.
+   */
+  private writeStatus(
+    result: Parameters<typeof buildStatusFile>[0]['result'],
+    message?: string,
+    devices?: StatusDevice[],
+  ) {
+    try {
+      const storagePath = this.api.user.storagePath()
+      writeStatusFile(
+        storagePath,
+        buildStatusFile({
+          pluginVersion: getPluginVersion(),
+          result,
+          message,
+          devices,
+          previous: devices ? null : readStatusFile(storagePath),
+        }),
+      )
+    } catch (e: any) {
+      this.log.warn(
+        `Could not write homebridge-ring-devices.json: ${e?.message ?? e}`,
+      )
+    }
+  }
+
   async connectToApi() {
     const { api, config } = this,
       systemId = getSystemId(api.user.storagePath()),
@@ -214,8 +250,16 @@ export class RingPlatform implements DynamicPlatformPlugin {
         ...config,
         systemId,
       }),
-      locations = await ringApi.getLocations(),
-      cachedAccessoryIds = Object.keys(this.homebridgeAccessories),
+      statusDevices: StatusDevice[] = []
+    let locations
+    try {
+      locations = await ringApi.getLocations()
+    } catch (e) {
+      const { result, message } = classifyConnectError(e)
+      this.writeStatus(result, message)
+      throw e
+    }
+    const cachedAccessoryIds = Object.keys(this.homebridgeAccessories),
       platformAccessories: PlatformAccessory[] = [],
       externalAccessories: PlatformAccessory[] = [],
       activeAccessoryIds: string[] = []
@@ -293,15 +337,29 @@ export class RingPlatform implements DynamicPlatformPlugin {
         hapDevices.forEach(
           ({ deviceType, device, isCamera, id, name, AccessoryClass }) => {
             const uuid = hap.uuid.generate(debugPrefix + id),
-              displayName = debugPrefix + name
+              displayName = debugPrefix + name,
+              hiddenBySettings =
+                (config.hideLightGroups &&
+                  deviceType === RingDeviceType.BeamsLightGroupSwitch) ||
+                hideDeviceIds.includes(uuid) ||
+                (onlyDeviceTypes && !onlyDeviceTypes.includes(deviceType))
 
-            if (
-              !AccessoryClass ||
-              (config.hideLightGroups &&
-                deviceType === RingDeviceType.BeamsLightGroupSwitch) ||
-              hideDeviceIds.includes(uuid) ||
-              (onlyDeviceTypes && !onlyDeviceTypes.includes(deviceType))
-            ) {
+            if (!ignoreHiddenDeviceTypes.includes(deviceType)) {
+              statusDevices.push({
+                locationName: location.name,
+                name,
+                deviceType,
+                id: uuid,
+                isCamera,
+                status: !AccessoryClass
+                  ? 'unsupported'
+                  : hiddenBySettings
+                    ? 'hidden-by-settings'
+                    : 'in-homekit',
+              })
+            }
+
+            if (!AccessoryClass || hiddenBySettings) {
               if (!ignoreHiddenDeviceTypes.includes(deviceType)) {
                 logInfo(`Hidden accessory ${uuid} ${deviceType} ${displayName}`)
               }
@@ -387,6 +445,8 @@ export class RingPlatform implements DynamicPlatformPlugin {
         staleAccessories,
       )
     }
+
+    this.writeStatus('ok', undefined, statusDevices)
 
     ringApi.onRefreshTokenUpdated.subscribe(
       ({ oldRefreshToken, newRefreshToken }) => {

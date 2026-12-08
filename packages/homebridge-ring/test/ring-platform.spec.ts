@@ -1,5 +1,11 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BehaviorSubject } from 'rxjs'
@@ -222,6 +228,50 @@ describe('RingPlatform', () => {
       'Ring',
       [staleAccessory],
     )
+  })
+
+  describe('status file', () => {
+    const statusPath = () => join(storagePath, 'homebridge-ring-devices.json'),
+      readStatus = () => JSON.parse(readFileSync(statusPath(), 'utf8'))
+
+    it('is written after a successful connection', async () => {
+      locations = [fakeLocation([contact(), outlet()])]
+      await createPlatform({
+        hideDeviceIds: [hap.uuid.generate('outlet')],
+      }).connectToApi()
+
+      const status = readStatus()
+      expect(status.lastConnect.result).toBe('ok')
+      expect(status.devices.map((d: any) => [d.name, d.status])).toEqual([
+        ['Front Door', 'in-homekit'],
+        ['Lamp', 'hidden-by-settings'],
+      ])
+      expect(status.devices[1].id).toBe(hap.uuid.generate('outlet'))
+      expect(JSON.stringify(status)).not.toContain('old-token')
+    })
+
+    it('is written after a token-rejected connection and keeps old devices', async () => {
+      locations = [fakeLocation([contact()])]
+      await createPlatform().connectToApi()
+
+      getLocations.mockRejectedValue(
+        new Error('Refresh token is not valid.  Unable to authenticate'),
+      )
+      await expect(createPlatform().connectToApi()).rejects.toThrow()
+
+      const status = readStatus()
+      expect(status.lastConnect.result).toBe('token-rejected')
+      expect(status.devices.map((d: any) => d.name)).toEqual(['Front Door'])
+    })
+
+    it('does not crash the plugin when the file cannot be written', async () => {
+      locations = [fakeLocation([contact()])]
+      mkdirSync(statusPath())
+      await createPlatform().connectToApi()
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not write'),
+      )
+    })
   })
 
   it('persists refreshed tokens to the homebridge config', async () => {
