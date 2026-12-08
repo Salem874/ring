@@ -319,40 +319,54 @@ export class RingPlatform implements DynamicPlatformPlugin {
               delete this.homebridgeAccessories[uuid]
             }
 
-            const createHomebridgeAccessory = () => {
-                const accessory = new api.platformAccessory(
-                  displayName,
-                  uuid,
-                  isCamera
-                    ? hap.Categories.CAMERA
-                    : hap.Categories.SECURITY_SYSTEM,
-                )
+            const cachedAccessory = this.homebridgeAccessories[uuid]
 
+            try {
+              const homebridgeAccessory =
+                  cachedAccessory ||
+                  new api.platformAccessory(
+                    displayName,
+                    uuid,
+                    isCamera
+                      ? hap.Categories.CAMERA
+                      : hap.Categories.SECURITY_SYSTEM,
+                  ),
+                accessory = new AccessoryClass(
+                  device as any,
+                  homebridgeAccessory,
+                  config,
+                )
+              accessory.initBase()
+
+              // Only register a new accessory once its setup has worked, so a
+              // broken device never leaves an empty tile behind.
+              if (!cachedAccessory) {
                 if (isCamera) {
                   logInfo(
                     `Configured camera ${uuid} ${deviceType} ${displayName}`,
                   )
-                  externalAccessories.push(accessory)
+                  externalAccessories.push(homebridgeAccessory)
                 } else {
                   logInfo(
                     `Adding new accessory ${uuid} ${deviceType} ${displayName}`,
                   )
-                  platformAccessories.push(accessory)
+                  platformAccessories.push(homebridgeAccessory)
                 }
+              }
 
-                return accessory
-              },
-              homebridgeAccessory =
-                this.homebridgeAccessories[uuid] || createHomebridgeAccessory(),
-              accessory = new AccessoryClass(
-                device as any,
-                homebridgeAccessory,
-                config,
+              this.homebridgeAccessories[uuid] = homebridgeAccessory
+              activeAccessoryIds.push(uuid)
+            } catch (e: any) {
+              this.log.error(
+                `Could not set up ${displayName} (${deviceType}): ${
+                  e?.message ?? e
+                }; skipping it`,
               )
-            accessory.initBase()
-
-            this.homebridgeAccessories[uuid] = homebridgeAccessory
-            activeAccessoryIds.push(uuid)
+              // Keep its cached tile so a temporary fault does not remove it
+              if (cachedAccessory) {
+                activeAccessoryIds.push(uuid)
+              }
+            }
           },
         )
       }),

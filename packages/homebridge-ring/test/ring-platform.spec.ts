@@ -57,6 +57,25 @@ function fakeLocation(devices: RingDevice[], { supportsModes = false } = {}) {
   }
 }
 
+const outletState = vi.hoisted(() => ({ broken: false }))
+
+vi.mock('../outlet.ts', async (importOriginal) => {
+  const original = await importOriginal<{
+    Outlet: new (...args: any[]) => any
+  }>()
+  return {
+    ...original,
+    Outlet: class extends original.Outlet {
+      constructor(...args: any[]) {
+        if (outletState.broken) {
+          throw new Error('boom')
+        }
+        super(...args)
+      }
+    },
+  }
+})
+
 describe('RingPlatform', () => {
   let storagePath: string,
     configPath: string,
@@ -242,5 +261,37 @@ describe('RingPlatform', () => {
     expect(readFileSync(configPath, 'utf8')).toBe(
       '{"refreshToken":"new-token"}',
     )
+  })
+
+  it('skips a device that cannot be set up and keeps its cached tile', async () => {
+    outletState.broken = true
+    try {
+      const platform = createPlatform(),
+        cachedOutlet = createPlatformAccessory('Lamp', 'outlet')
+      platform.configureAccessory(cachedOutlet)
+
+      locations = [fakeLocation([contact(), outlet()])]
+      await platform.connectToApi()
+
+      expect(registeredNames()).toEqual(['Front Door'])
+      expect(log.error).toHaveBeenCalledWith(
+        'Could not set up Lamp (switch): boom; skipping it',
+      )
+      expect(homebridge.unregisterPlatformAccessories).not.toHaveBeenCalled()
+    } finally {
+      outletState.broken = false
+    }
+  })
+
+  it('does not register a new device whose setup failed', async () => {
+    outletState.broken = true
+    try {
+      locations = [fakeLocation([contact(), outlet()])]
+      await createPlatform().connectToApi()
+
+      expect(registeredNames()).toEqual(['Front Door'])
+    } finally {
+      outletState.broken = false
+    }
   })
 })
