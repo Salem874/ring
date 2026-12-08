@@ -144,6 +144,17 @@ export function getAccessoryClass(
   return null
 }
 
+function isRingUnreachableError(e: any) {
+  return (
+    /ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|Response code 5\d\d|\(HTTP 5\d\d\)/.test(
+      `${String(e?.message ?? e)} ${e?.code ?? ''} ${e?.cause?.code ?? ''}`,
+    ) ||
+    /^5\d\d$/.test(
+      String(e?.response?.statusCode ?? e?.response?.status ?? e?.status ?? ''),
+    )
+  )
+}
+
 export class RingPlatform implements DynamicPlatformPlugin {
   private readonly homebridgeAccessories: {
     [uuid: string]: PlatformAccessory
@@ -181,13 +192,14 @@ export class RingPlatform implements DynamicPlatformPlugin {
     config.cameraStatusPollingSeconds = config.cameraStatusPollingSeconds ?? 20
     config.locationModePollingSeconds = config.locationModePollingSeconds ?? 20
 
+    this.api.on('shutdown', () => {
+      this.shuttingDown = true
+    })
+
     this.api.on('didFinishLaunching', () => {
       this.log.debug('didFinishLaunching')
       if (config.refreshToken) {
-        this.connectToApi().catch((e) => {
-          this.log.error('Error connecting to API')
-          this.log.error(e)
-        })
+        this.connectWithRetry().catch((e) => this.log.error(e))
       } else {
         this.log.warn(
           'Plugin is not configured. Visit https://github.com/dgreif/ring/tree/main/packages/homebridge-ring#homebridge-configuration for more information.',
@@ -206,6 +218,89 @@ export class RingPlatform implements DynamicPlatformPlugin {
     this.homebridgeAccessories[accessory.UUID] = accessory
   }
 
+  private shuttingDown = false
+
+  private handleConnectError(e: any) {
+    if (isRingUnreachableError(e)) {
+      this.log.error(
+        this.config.retryConnectMinutes
+          ? 'Ring could not be reached. Will keep trying.'
+          : 'Ring could not be reached; devices will show No Response until Homebridge restarts.',
+      )
+      return
+    }
+    this.log.error('Error connecting to API')
+    this.log.error(e)
+  }
+
+  /**
+   * Connects to Ring. When `retryConnectMinutes` is set (default off) and Ring
+   * cannot be reached on the very first request (before any accessory exists),
+   * tries again with a growing wait, capped at that many minutes.
+   */
+  private async connectWithRetry() {
+    const maxWaitMinutes = Math.max(0, this.config.retryConnectMinutes ?? 0)
+    let waitMinutes = 1
+
+    for (;;) {
+      try {
+        await this.connectToApi()
+        return
+      } catch (e: any) {
+        this.handleConnectError(e)
+        if (!maxWaitMinutes || !e?.safeToRetry || this.shuttingDown) {
+          return
+        }
+        const wait = Math.min(waitMinutes, maxWaitMinutes)
+        this.log.info(`Retrying the Ring connection in ${wait} minute(s)`)
+        await new Promise((resolve) => {
+          setTimeout(resolve, wait * 60_000).unref()
+        })
+        if (this.shuttingDown) {
+          return
+        }
+        waitMinutes *= 2
+      }
+    }
+  }
+
+  // The refresh token as it is written in config.json right now. It can fall
+  // behind the newest token if a save fails, so it is tracked separately from
+  // this.config.refreshToken (the newest token, which a retry starts from).
+  private tokenInConfigFile?: string
+
+  private persistRefreshTokens(ringApi: RingApi) {
+    this.tokenInConfigFile ??= this.config.refreshToken
+
+    ringApi.onRefreshTokenUpdated.subscribe(({ newRefreshToken }) => {
+      const inFile = this.tokenInConfigFile
+      if (!inFile || newRefreshToken === inFile) {
+        return
+      }
+
+      // Always remember the newest token in memory, even if saving it fails
+      this.config.refreshToken = newRefreshToken
+
+      try {
+        const replaced = updateHomebridgeConfig(this.api, (configContents) =>
+          configContents.replace(inFile, newRefreshToken),
+        )
+        if (replaced) {
+          this.tokenInConfigFile = newRefreshToken
+        } else {
+          this.log.warn(
+            'Could not find the previous refresh token in config.json to replace. If Ring stops connecting, generate a new refresh token in the plugin settings.',
+          )
+        }
+      } catch (e) {
+        this.log.error(
+          'Could not save the refreshed Ring token to config.json. If Ring stops connecting after a restart, generate a new refresh token in the plugin settings.',
+        )
+        this.log.error(e as any)
+      }
+    })
+  }
+
   async connectToApi() {
     const { api, config } = this,
       systemId = getSystemId(api.user.storagePath()),
@@ -213,9 +308,32 @@ export class RingPlatform implements DynamicPlatformPlugin {
         controlCenterDisplayName,
         ...config,
         systemId,
-      }),
-      locations = await ringApi.getLocations(),
-      cachedAccessoryIds = Object.keys(this.homebridgeAccessories),
+      })
+
+    // Save rotated refresh tokens as soon as they appear. Subscribing only after
+    // device discovery could lose tokens rotated earlier, or when discovery fails.
+    this.persistRefreshTokens(ringApi)
+
+    let locations: Awaited<ReturnType<RingApi['getLocations']>>
+    try {
+      locations = await ringApi.getLocations()
+    } catch (e: any) {
+      // Nothing has been built yet, so a later retry is safe
+      if (isRingUnreachableError(e)) {
+        e.safeToRetry = true
+        if (config.retryConnectMinutes) {
+          // a retry builds a new RingApi, so close this one first
+          try {
+            ringApi.disconnect()
+          } catch {
+            // already disconnected
+          }
+        }
+      }
+      throw e
+    }
+
+    const cachedAccessoryIds = Object.keys(this.homebridgeAccessories),
       platformAccessories: PlatformAccessory[] = [],
       externalAccessories: PlatformAccessory[] = [],
       activeAccessoryIds: string[] = []
@@ -387,17 +505,5 @@ export class RingPlatform implements DynamicPlatformPlugin {
         staleAccessories,
       )
     }
-
-    ringApi.onRefreshTokenUpdated.subscribe(
-      ({ oldRefreshToken, newRefreshToken }) => {
-        if (!oldRefreshToken) {
-          return
-        }
-
-        updateHomebridgeConfig(this.api, (configContents) => {
-          return configContents.replace(oldRefreshToken, newRefreshToken)
-        })
-      },
-    )
   }
 }

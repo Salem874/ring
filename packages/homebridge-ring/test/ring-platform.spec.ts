@@ -1,5 +1,11 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BehaviorSubject } from 'rxjs'
@@ -229,18 +235,207 @@ describe('RingPlatform', () => {
     const onRefreshTokenUpdated = (getLocations.mock.contexts[0] as any)
       .restClient.onRefreshTokenUpdated
 
-    // Initial auth with no previous token should not touch the config
-    onRefreshTokenUpdated.next({ newRefreshToken: 'first-token' })
+    // Re-announcing the token already saved should not touch the config
+    onRefreshTokenUpdated.next({ newRefreshToken: 'old-token' })
     expect(readFileSync(configPath, 'utf8')).toBe(
       '{"refreshToken":"old-token"}',
     )
 
+    // Two rotations in a row: each replaces the last token we saved
+    onRefreshTokenUpdated.next({ newRefreshToken: 'first-token' })
     onRefreshTokenUpdated.next({
-      oldRefreshToken: 'old-token',
+      oldRefreshToken: 'first-token',
       newRefreshToken: 'new-token',
     })
     expect(readFileSync(configPath, 'utf8')).toBe(
       '{"refreshToken":"new-token"}',
     )
+  })
+
+  it('saves rotated tokens even when device discovery fails', async () => {
+    getLocations.mockImplementation(function (this: any) {
+      this.restClient.onRefreshTokenUpdated.next({
+        newRefreshToken: 'rotated-token',
+      })
+      return Promise.reject(new Error('discovery failed'))
+    })
+
+    await expect(createPlatform().connectToApi()).rejects.toThrow(
+      'discovery failed',
+    )
+    expect(readFileSync(configPath, 'utf8')).toBe(
+      '{"refreshToken":"rotated-token"}',
+    )
+  })
+
+  it('logs instead of throwing when config.json cannot be written', async () => {
+    await createPlatform().connectToApi()
+    const onRefreshTokenUpdated = (getLocations.mock.contexts[0] as any)
+      .restClient.onRefreshTokenUpdated
+    rmSync(configPath)
+    mkdirSync(configPath) // reading it as a file now fails
+
+    expect(() =>
+      onRefreshTokenUpdated.next({ newRefreshToken: 'new-token' }),
+    ).not.toThrow()
+    expect(log.error).toHaveBeenCalled()
+  })
+
+  it('warns when the previous token is not found in config.json', async () => {
+    await createPlatform().connectToApi()
+    const onRefreshTokenUpdated = (getLocations.mock.contexts[0] as any)
+      .restClient.onRefreshTokenUpdated
+    writeFileSync(configPath, '{"refreshToken":"something-else"}')
+
+    onRefreshTokenUpdated.next({ newRefreshToken: 'new-token' })
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Could not find the previous refresh token'),
+    )
+  })
+
+  it('retries when Ring answers with a server error and retryConnectMinutes is set', async () => {
+    vi.useFakeTimers()
+    try {
+      const serverError = Object.assign(new Error(''), {
+        response: { status: 503 },
+      })
+      getLocations
+        .mockRejectedValueOnce(serverError)
+        .mockRejectedValueOnce(
+          new Error('Failed to refresh Ring access token (HTTP 502)'),
+        )
+        .mockResolvedValue([] as any)
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(60_000) // first wait: 1 minute
+      expect(getLocations).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2 * 60_000) // second wait: 2 minutes
+      expect(getLocations).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts a retry from the token the failed attempt already saved', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations
+        .mockImplementationOnce(function (this: any) {
+          this.restClient.onRefreshTokenUpdated.next({
+            newRefreshToken: 'rotated-token',
+          })
+          return Promise.reject(
+            Object.assign(new Error(''), { response: { status: 500 } }),
+          )
+        })
+        .mockResolvedValue([] as any)
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(getLocations).toHaveBeenCalledTimes(2)
+      expect(readFileSync(configPath, 'utf8')).toBe(
+        '{"refreshToken":"rotated-token"}',
+      )
+      const retryApi = getLocations.mock.contexts[1] as any
+      expect(retryApi.restClient.refreshToken).toBe('rotated-token')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops retrying when Homebridge shuts down during the wait', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations.mockRejectedValue(
+        Object.assign(new Error(''), { response: { status: 503 } }),
+      )
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+
+      homebridge.emit('shutdown')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries from the newest token even when saving it to config.json failed', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations
+        .mockImplementationOnce(function (this: any) {
+          rmSync(configPath)
+          mkdirSync(configPath) // reading config.json now fails
+          this.restClient.onRefreshTokenUpdated.next({
+            newRefreshToken: 'rotated-token',
+          })
+          return Promise.reject(
+            Object.assign(new Error(''), { response: { status: 500 } }),
+          )
+        })
+        .mockResolvedValue([] as any)
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringContaining('Could not save the refreshed Ring token'),
+      )
+      expect(getLocations).toHaveBeenCalledTimes(2)
+      const retryApi = getLocations.mock.contexts[1] as any
+      expect(retryApi.restClient.refreshToken).toBe('rotated-token')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('only closes a failed first connection when a retry will follow', async () => {
+    const disconnect = vi.spyOn(RingApi.prototype, 'disconnect'),
+      serverError = () =>
+        Object.assign(new Error(''), { response: { status: 503 } })
+
+    getLocations.mockRejectedValue(serverError())
+    await expect(createPlatform().connectToApi()).rejects.toThrow()
+    expect(disconnect).not.toHaveBeenCalled()
+
+    await expect(
+      createPlatform({ retryConnectMinutes: 5 }).connectToApi(),
+    ).rejects.toThrow()
+    expect(disconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry when retryConnectMinutes is not set', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations.mockRejectedValue(new Error('getaddrinfo ENOTFOUND x'))
+      createPlatform()
+      homebridge.emit('didFinishLaunching')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never retries when Ring rejects the token', async () => {
+    vi.useFakeTimers()
+    try {
+      getLocations.mockRejectedValue(
+        new Error('Refresh token is not valid. Unable to authenticate'),
+      )
+      createPlatform({ retryConnectMinutes: 5 })
+      homebridge.emit('didFinishLaunching')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(getLocations).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
