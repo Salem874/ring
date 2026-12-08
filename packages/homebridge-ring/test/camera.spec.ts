@@ -121,4 +121,32 @@ describe('Camera', () => {
     expect(await light.handleGetRequest()).toBe(true)
     expect(device.requestUpdate).toHaveBeenCalledTimes(1)
   })
+  it('holds a requested siren value for 5s so a poll cannot flip it back', async () => {
+    vi.useFakeTimers()
+    try {
+      const device = mockRingCamera(),
+        { platformAccessory } = initAccessory(
+          Camera,
+          device,
+          'Cam',
+          'camera-siren-hold',
+        ),
+        siren = getCharacteristic(
+          platformAccessory,
+          hap.Service.Switch,
+          hap.Characteristic.On,
+          'Siren',
+        )
+
+      await siren.setValue(true)
+      device.updateData({ siren_status: { seconds_remaining: 0 } })
+      expect(siren.value).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(5000)
+      device.updateData({ siren_status: { seconds_remaining: 0 } })
+      expect(siren.value).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
