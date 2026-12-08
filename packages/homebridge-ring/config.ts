@@ -1,5 +1,14 @@
 import type { AlarmMode, RingApiOptions } from 'ring-client-api'
-import { accessSync, constants, readFileSync, writeFileSync } from 'fs'
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs'
 import type { API } from 'homebridge'
 import { createHash, randomBytes } from 'crypto'
 import { join } from 'path'
@@ -36,6 +45,32 @@ export interface RingPlatformConfig extends RingApiOptions {
   retryConnectMinutes?: number
 }
 
+/**
+ * Writes to a temporary file in the same folder and renames it over the real
+ * file, so a crash part-way through cannot leave a half-written config.json.
+ * Some setups cannot do that (for example a single file shared into Docker, which
+ * cannot be replaced), so on any failure it writes straight to the file instead.
+ */
+function writeConfigFile(configPath: string, contents: string) {
+  const tempPath = `${configPath}.${process.pid}.tmp`
+
+  try {
+    const mode = statSync(configPath).mode & 0o777
+    writeFileSync(tempPath, contents, { mode })
+    chmodSync(tempPath, mode) // the write above is subject to umask; this is not
+    renameSync(tempPath, configPath)
+    return
+  } catch {
+    try {
+      unlinkSync(tempPath)
+    } catch {
+      // there may be no temporary file to remove
+    }
+  }
+
+  writeFileSync(configPath, contents)
+}
+
 export function updateHomebridgeConfig(
   homebridge: API,
   update: (config: string) => string,
@@ -45,7 +80,7 @@ export function updateHomebridgeConfig(
     updatedConfig = update(config)
 
   if (config !== updatedConfig) {
-    writeFileSync(configPath, updatedConfig)
+    writeConfigFile(configPath, updatedConfig)
     return true
   }
 
