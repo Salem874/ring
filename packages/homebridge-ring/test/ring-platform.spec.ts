@@ -423,6 +423,36 @@ describe('RingPlatform', () => {
     )
   })
 
+  it('replaces every copy of the old token in config.json', async () => {
+    writeFileSync(
+      configPath,
+      '{"platforms":[{"refreshToken":"old-token"},{"refreshToken":"old-token","x":"old-token"}]}',
+    )
+    await createPlatform().connectToApi()
+    ;(
+      getLocations.mock.contexts[0] as any
+    ).restClient.onRefreshTokenUpdated.next({ newRefreshToken: 'new-token' })
+
+    const saved = readFileSync(configPath, 'utf8')
+    expect(saved).not.toContain('old-token')
+    expect(saved.split('new-token')).toHaveLength(4)
+  })
+
+  it('still warns when the old token is not in config.json at all', async () => {
+    writeFileSync(configPath, '{"refreshToken":"something-else"}')
+    await createPlatform().connectToApi()
+    ;(
+      getLocations.mock.contexts[0] as any
+    ).restClient.onRefreshTokenUpdated.next({ newRefreshToken: 'new-token' })
+
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Could not find the previous refresh token'),
+    )
+    expect(readFileSync(configPath, 'utf8')).toBe(
+      '{"refreshToken":"something-else"}',
+    )
+  })
+
   it('saves rotated tokens even when device discovery fails', async () => {
     getLocations.mockImplementation(function (this: any) {
       this.restClient.onRefreshTokenUpdated.next({

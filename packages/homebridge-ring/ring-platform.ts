@@ -297,7 +297,8 @@ export class RingPlatform implements DynamicPlatformPlugin {
 
       try {
         const replaced = updateHomebridgeConfig(this.api, (configContents) =>
-          configContents.replace(lastPersisted!, newRefreshToken),
+          // every copy of the old token (for example two Ring blocks) must change
+          configContents.split(lastPersisted!).join(newRefreshToken),
         )
         if (replaced) {
           lastPersisted = newRefreshToken
