@@ -121,6 +121,20 @@ describe('RingPlatform', () => {
     expect(RingApi.prototype.getLocations).not.toHaveBeenCalled()
   })
 
+  it('warns about hideDeviceIds entries that match no device, and only those', async () => {
+    const platform = createPlatform({
+      hideDeviceIds: [hap.uuid.generate('contact'), 'not-a-real-id'],
+    })
+    locations = [fakeLocation([contact()])]
+    await platform.connectToApi()
+
+    const warnings = log.warn.mock.calls.map((c) => String(c[0]))
+    expect(warnings.some((w) => w.includes('"not-a-real-id"'))).toBe(true)
+    expect(
+      warnings.filter((w) => w.includes('matches no device')),
+    ).toHaveLength(1)
+  })
+
   it('connects on didFinishLaunching and registers routed accessories', async () => {
     locations = [
       fakeLocation([
