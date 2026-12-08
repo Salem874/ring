@@ -4,6 +4,7 @@ import {
   chmodSync,
   constants,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -51,7 +52,16 @@ export interface RingPlatformConfig extends RingApiOptions {
  * Some setups cannot do that (for example a single file shared into Docker, which
  * cannot be replaced), so on any failure it writes straight to the file instead.
  */
-function writeConfigFile(configPath: string, contents: string) {
+function writeConfigFile(requestedPath: string, contents: string) {
+  // If config.json is a link to another file, write to the file it points to,
+  // so the link itself is kept and the real file stays up to date.
+  let configPath = requestedPath
+  try {
+    configPath = realpathSync(requestedPath)
+  } catch {
+    // fall back to the path as given
+  }
+
   const tempPath = `${configPath}.${process.pid}.tmp`
 
   try {

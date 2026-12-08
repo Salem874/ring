@@ -1,10 +1,12 @@
 import {
   chmodSync,
   mkdtempSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,6 +35,19 @@ describe('updateHomebridgeConfig writing', () => {
   afterEach(() => {
     vi.mocked(renameSync).mockClear()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('keeps a symlinked config.json and updates the file it points to', () => {
+    const target = join(dir, 'real-config.json'),
+      link = join(dir, 'linked-config.json')
+    writeFileSync(target, 'token-a')
+    symlinkSync(target, link)
+    homebridge = { user: { configPath: () => link } } as API
+
+    expect(updateHomebridgeConfig(homebridge, () => 'token-b')).toBe(true)
+
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readFileSync(target, 'utf8')).toBe('token-b')
   })
 
   it('swaps in a temporary file, keeps the file mode and leaves nothing behind', () => {
