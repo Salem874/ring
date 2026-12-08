@@ -26,9 +26,12 @@ import { CoAlarm } from './co-alarm.ts'
 import { SmokeCoListener } from './smoke-co-listener.ts'
 import type { RingPlatformConfig } from './config.ts'
 import {
+  configContainsToken,
   controlCenterDisplayName,
   debug,
   getSystemId,
+  isConfigWritable,
+  tokenFingerprint,
   updateHomebridgeConfig,
 } from './config.ts'
 import { Beam } from './beam.ts'
@@ -199,6 +202,10 @@ export class RingPlatform implements DynamicPlatformPlugin {
     this.api.on('didFinishLaunching', () => {
       this.log.debug('didFinishLaunching')
       if (config.refreshToken) {
+        this.checkConfigWritable()
+        this.log.info(
+          `Using the Ring login token saved in config.json (fingerprint ${tokenFingerprint(config.refreshToken)})`,
+        )
         this.connectWithRetry().catch((e) => this.log.error(e))
       } else {
         this.log.warn(
@@ -268,6 +275,18 @@ export class RingPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /**
+   * Ring replaces the login token as it is used, and the new one is saved to
+   * config.json. Warn up front if that file cannot be written, but carry on.
+   */
+  private checkConfigWritable() {
+    if (!isConfigWritable(this.api)) {
+      this.log.error(
+        `The new Ring login token cannot be saved because ${this.api.user.configPath()} is not writable, so Homebridge will need a new token after the next restart. The usual cause is file permissions or a read-only Docker mount.`,
+      )
+    }
+  }
+
   private persistRefreshTokens(ringApi: RingApi) {
     let lastPersisted = this.config.refreshToken
 
@@ -284,6 +303,16 @@ export class RingPlatform implements DynamicPlatformPlugin {
           lastPersisted = newRefreshToken
           // a retry builds a new RingApi from config, so it must start from the saved token
           this.config.refreshToken = newRefreshToken
+          const fingerprint = tokenFingerprint(newRefreshToken)
+          if (configContainsToken(this.api, newRefreshToken)) {
+            this.log.info(
+              `Ring login token saved to config.json (fingerprint ${fingerprint})`,
+            )
+          } else {
+            this.log.warn(
+              `The new Ring login token (fingerprint ${fingerprint}) was written but is not in config.json when read back. If Ring stops connecting after a restart, generate a new refresh token in the plugin settings.`,
+            )
+          }
         } else {
           this.log.warn(
             'Could not find the previous refresh token in config.json to replace. If Ring stops connecting, generate a new refresh token in the plugin settings.',

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,6 +28,8 @@ import {
 } from 'ring-client-api'
 import type { API, Logging, PlatformAccessory as HBAccessory } from 'homebridge'
 import { RingPlatform } from '../ring-platform.ts'
+import type * as ConfigModule from '../config.ts'
+import { configContainsToken, tokenFingerprint } from '../config.ts'
 import {
   createPlatformAccessory,
   createRingDevice,
@@ -73,6 +76,11 @@ vi.mock('../camera.ts', () => ({
     initBase() {}
   },
 }))
+
+vi.mock('../config.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConfigModule>()
+  return { ...actual, configContainsToken: vi.fn(actual.configContainsToken) }
+})
 
 describe('RingPlatform', () => {
   let storagePath: string,
@@ -136,6 +144,62 @@ describe('RingPlatform', () => {
       expect.stringContaining('Plugin is not configured'),
     )
     expect(RingApi.prototype.getLocations).not.toHaveBeenCalled()
+  })
+
+  it('logs one plain error at startup when config.json is not writable, and carries on', async () => {
+    chmodSync(configPath, 0o444)
+    createPlatform()
+    homebridge.emit('didFinishLaunching')
+    await vi.waitFor(() => expect(getLocations).toHaveBeenCalled())
+
+    expect(log.error).toHaveBeenCalledTimes(1)
+    const message = String(log.error.mock.calls[0][0])
+    expect(message).toContain(configPath)
+    expect(message).toContain('not writable')
+    expect(message).toContain('Docker')
+  })
+
+  it('does not warn at startup when config.json is writable, and logs the token fingerprint', async () => {
+    createPlatform()
+    homebridge.emit('didFinishLaunching')
+    await vi.waitFor(() => expect(getLocations).toHaveBeenCalled())
+
+    expect(log.error).not.toHaveBeenCalled()
+    const lines = log.info.mock.calls.map((c) => String(c[0]))
+    expect(lines).toContain(
+      `Using the Ring login token saved in config.json (fingerprint ${tokenFingerprint('old-token')})`,
+    )
+    expect(lines.join('\n')).not.toContain('old-token')
+  })
+
+  it('logs the fingerprint when a rotated token is saved, never the token', async () => {
+    await createPlatform().connectToApi()
+    ;(
+      getLocations.mock.contexts[0] as any
+    ).restClient.onRefreshTokenUpdated.next({
+      newRefreshToken: 'secret-new-token',
+    })
+
+    expect(log.info).toHaveBeenCalledWith(
+      `Ring login token saved to config.json (fingerprint ${tokenFingerprint('secret-new-token')})`,
+    )
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain(
+      'secret-new-token',
+    )
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('warns when the new token is not in config.json after saving', async () => {
+    await createPlatform().connectToApi()
+    // As if something outside the plugin put the old file back
+    vi.mocked(configContainsToken).mockReturnValueOnce(false)
+    ;(
+      getLocations.mock.contexts[0] as any
+    ).restClient.onRefreshTokenUpdated.next({ newRefreshToken: 'new-token' })
+
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('is not in config.json when read back'),
+    )
   })
 
   it('logs one plain instruction when Ring rejects the saved token', async () => {

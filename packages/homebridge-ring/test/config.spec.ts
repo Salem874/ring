@@ -6,6 +6,7 @@ import type { API } from 'homebridge'
 import {
   getSystemId,
   loginIdentity,
+  tokenFingerprint,
   updateHomebridgeConfig,
 } from '../config.ts'
 
@@ -53,5 +54,16 @@ describe('config', () => {
       true,
     )
     expect(readFileSync(configPath, 'utf8')).toBe('token-b')
+  })
+
+  it('tokenFingerprint is 8 hex characters and never contains the token', () => {
+    const token = 'abcdef0123456789-secret-refresh-token',
+      fingerprint = tokenFingerprint(token)
+
+    expect(fingerprint).toMatch(/^[0-9a-f]{8}$/)
+    expect(fingerprint).toBe(tokenFingerprint(token))
+    expect(fingerprint).not.toBe(tokenFingerprint(token + 'x'))
+    expect(token).not.toContain(fingerprint)
+    expect(fingerprint).not.toContain(token)
   })
 })

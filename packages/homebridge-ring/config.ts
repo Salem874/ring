@@ -1,5 +1,5 @@
 import type { AlarmMode, RingApiOptions } from 'ring-client-api'
-import { readFileSync, writeFileSync } from 'fs'
+import { accessSync, constants, readFileSync, writeFileSync } from 'fs'
 import type { API } from 'homebridge'
 import { createHash, randomBytes } from 'crypto'
 import { join } from 'path'
@@ -50,6 +50,33 @@ export function updateHomebridgeConfig(
   }
 
   return false
+}
+
+/**
+ * A short label for a token that is safe to put in logs: the first 8 characters
+ * of its SHA-256 hash. It cannot be turned back into the token.
+ */
+export function tokenFingerprint(token: string) {
+  return createHash('sha256').update(token).digest('hex').slice(0, 8)
+}
+
+/** True when config.json can be written to, so a new Ring token can be saved. */
+export function isConfigWritable(homebridge: API) {
+  try {
+    accessSync(homebridge.user.configPath(), constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Re-reads config.json from disk and says whether the given token is in it. */
+export function configContainsToken(homebridge: API, token: string) {
+  try {
+    return readFileSync(homebridge.user.configPath()).toString().includes(token)
+  } catch {
+    return false
+  }
 }
 
 function createSystemId() {
