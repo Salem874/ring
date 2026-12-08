@@ -243,4 +243,47 @@ describe('RingPlatform', () => {
       '{"refreshToken":"new-token"}',
     )
   })
+
+  it('keeps the device name when pruning an unused service', async () => {
+    const platform = createPlatform({ disableLogs: false }),
+      cachedContact = createPlatformAccessory('Front Door', 'contact')
+    cachedContact.addService(hap.Service.Lightbulb, 'Leftover')
+    platform.configureAccessory(cachedContact)
+
+    locations = [fakeLocation([contact()])]
+    await platform.connectToApi()
+
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringMatching(/Pruning unused service .* from Front Door/),
+    )
+  })
+
+  it('logs one summary line per location', async () => {
+    const platform = createPlatform({
+      disableLogs: false,
+      hideDeviceIds: [hap.uuid.generate('outlet')],
+    })
+    platform.configureAccessory(createPlatformAccessory('Gone', 'removed'))
+
+    locations = [
+      fakeLocation([
+        contact(),
+        outlet(),
+        createRingDevice({
+          zid: 'odd',
+          name: 'Odd Device',
+          deviceType: 'made-up.type' as RingDeviceType,
+        }),
+      ]),
+    ]
+    await platform.connectToApi()
+    const lines = log.info.mock.calls.map((c) => String(c[0]))
+
+    expect(lines).toContain(
+      'Ring: 1 in HomeKit (0 cameras), 1 hidden by your settings, 1 not supported, 1 removed.',
+    )
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^Configuring 0 cameras and 3 devices/),
+    )
+  })
 })

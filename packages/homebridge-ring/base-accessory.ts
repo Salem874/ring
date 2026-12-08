@@ -125,6 +125,9 @@ export abstract class BaseAccessory<T extends { name: string }> {
           callback: CharacteristicSetCallback,
         ) => {
           Promise.resolve(setValue(newValue as U)).catch((e) => {
+            logError(
+              `Could not change ${this.device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+            )
             logError(e)
           })
           callback()

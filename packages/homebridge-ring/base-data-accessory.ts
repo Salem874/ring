@@ -86,7 +86,12 @@ export abstract class BaseDataAccessory<
         .subscribe((value) => {
           Promise.resolve()
             .then(() => setValue(value))
-            .catch(logError)
+            .catch((e) => {
+              logError(
+                `Could not change ${device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+              )
+              logError(e)
+            })
         })
     } else if (setValue) {
       characteristic.on(
@@ -95,7 +100,12 @@ export abstract class BaseDataAccessory<
           newValue: CharacteristicValue,
           callback: CharacteristicSetCallback,
         ) => {
-          Promise.resolve(setValue(newValue)).catch(logError)
+          Promise.resolve(setValue(newValue)).catch((e) => {
+            logError(
+              `Could not change ${device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+            )
+            logError(e)
+          })
           callback()
         },
       )

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Subject } from 'rxjs'
 import type { PlatformAccessory } from 'homebridge'
+import { useLogger } from 'ring-client-api/util'
 import { BaseAccessory } from '../base-accessory.ts'
 import type { RingPlatformConfig } from '../config.ts'
 import { createPlatformAccessory, emptyConfig, hap } from './harness.ts'
@@ -63,5 +64,41 @@ describe('BaseAccessory', () => {
 
     accessory.onValue.next(false)
     expect(on.value).toBe(false)
+  })
+
+  it('names the device and characteristic when a command fails, then logs the raw error', async () => {
+    const errors: unknown[] = []
+    useLogger({ logInfo: () => {}, logError: (m: any) => errors.push(m) })
+    const failure = new Error('Ring API down'),
+      platformAccessory = createPlatformAccessory('Test', 'base-cmd'),
+      accessory = new TestAccessory(
+        platformAccessory,
+        vi.fn(() => Promise.reject(failure)),
+      )
+    accessory.initBase()
+
+    platformAccessory
+      .getService(hap.Service.Switch)!
+      .getCharacteristic(hap.Characteristic.On)
+      .setValue(true)
+
+    await vi.waitFor(() => expect(errors).toHaveLength(2))
+    expect(errors[0]).toBe('Could not change Test Device On: Ring API down')
+    expect(errors[1]).toBe(failure)
+  })
+
+  it('keeps the device name when pruning an unused service', () => {
+    const infos: string[] = []
+    useLogger({
+      logInfo: (...m: any[]) => infos.push(m.join(' ')),
+      logError: () => {},
+    })
+    const platformAccessory = createPlatformAccessory('Test', 'base-prune')
+    platformAccessory.addService(hap.Service.Lightbulb, 'Old Light')
+    new TestAccessory(platformAccessory, vi.fn()).initBase()
+
+    expect(infos).toContainEqual(
+      expect.stringMatching(/Pruning unused service .* from Test Device/),
+    )
   })
 })
