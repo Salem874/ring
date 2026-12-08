@@ -144,6 +144,17 @@ export function getAccessoryClass(
   return null
 }
 
+function isRingUnreachableError(e: any) {
+  return (
+    /ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|Response code 5\d\d|\(HTTP 5\d\d\)/.test(
+      `${String(e?.message ?? e)} ${e?.code ?? ''} ${e?.cause?.code ?? ''}`,
+    ) ||
+    /^5\d\d$/.test(
+      String(e?.response?.statusCode ?? e?.response?.status ?? e?.status ?? ''),
+    )
+  )
+}
+
 export class RingPlatform implements DynamicPlatformPlugin {
   private readonly homebridgeAccessories: {
     [uuid: string]: PlatformAccessory
@@ -184,10 +195,7 @@ export class RingPlatform implements DynamicPlatformPlugin {
     this.api.on('didFinishLaunching', () => {
       this.log.debug('didFinishLaunching')
       if (config.refreshToken) {
-        this.connectToApi().catch((e) => {
-          this.log.error('Error connecting to API')
-          this.log.error(e)
-        })
+        this.connectToApi().catch((e) => this.handleConnectError(e))
       } else {
         this.log.warn(
           'Plugin is not configured. Visit https://github.com/dgreif/ring/tree/main/packages/homebridge-ring#homebridge-configuration for more information.',
@@ -204,6 +212,17 @@ export class RingPlatform implements DynamicPlatformPlugin {
     )
     this.log.debug('%j', accessory)
     this.homebridgeAccessories[accessory.UUID] = accessory
+  }
+
+  private handleConnectError(e: any) {
+    if (isRingUnreachableError(e)) {
+      this.log.error(
+        'Ring could not be reached; devices will show No Response until Homebridge restarts.',
+      )
+      return
+    }
+    this.log.error('Error connecting to API')
+    this.log.error(e)
   }
 
   async connectToApi() {
@@ -295,15 +314,25 @@ export class RingPlatform implements DynamicPlatformPlugin {
             const uuid = hap.uuid.generate(debugPrefix + id),
               displayName = debugPrefix + name
 
+            if (!AccessoryClass) {
+              if (!ignoreHiddenDeviceTypes.includes(deviceType)) {
+                logInfo(
+                  `Hidden accessory ${uuid} ${deviceType} ${displayName}: not supported by this plugin`,
+                )
+              }
+              return
+            }
+
             if (
-              !AccessoryClass ||
               (config.hideLightGroups &&
                 deviceType === RingDeviceType.BeamsLightGroupSwitch) ||
               hideDeviceIds.includes(uuid) ||
               (onlyDeviceTypes && !onlyDeviceTypes.includes(deviceType))
             ) {
               if (!ignoreHiddenDeviceTypes.includes(deviceType)) {
-                logInfo(`Hidden accessory ${uuid} ${deviceType} ${displayName}`)
+                logInfo(
+                  `Hidden accessory ${uuid} ${deviceType} ${displayName}: hidden by your settings (hideDeviceIds / onlyDeviceTypes / hideLightGroups)`,
+                )
               }
               return
             }
@@ -331,6 +360,9 @@ export class RingPlatform implements DynamicPlatformPlugin {
                 if (isCamera) {
                   logInfo(
                     `Configured camera ${uuid} ${deviceType} ${displayName}`,
+                  )
+                  logInfo(
+                    `Camera ${displayName} is a separate accessory. In the Home app, add it with the Homebridge setup code (Add Accessory, then More options).`,
                   )
                   externalAccessories.push(accessory)
                 } else {
