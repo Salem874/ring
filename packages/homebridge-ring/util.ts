@@ -8,3 +8,21 @@ export function generateMacAddress(uuid: string) {
   let i = 0
   return 'xx:xx:xx:xx:xx:xx'.replace(/[x]/g, () => s[i++]).toUpperCase()
 }
+
+/**
+ * Keeps a number inside the range a HomeKit characteristic allows, so HAP does
+ * not print an "illegal value" warning for readings slightly outside it.
+ */
+export function clampToProps(
+  props: { minValue?: number; maxValue?: number },
+  value: number,
+) {
+  const { minValue, maxValue } = props
+  if (typeof minValue === 'number' && value < minValue) {
+    return minValue
+  }
+  if (typeof maxValue === 'number' && value > maxValue) {
+    return maxValue
+  }
+  return value
+}
