@@ -19,7 +19,7 @@ export interface RingPlatformConfig extends RingApiOptions {
   hideInHomeDoorbellSwitch?: boolean
   hideAlarmSirenSwitch?: boolean
   hideDeviceIds?: string[]
-  nightModeBypassFor: AlarmMode
+  nightModeBypassFor?: AlarmMode
   onlyDeviceTypes?: string[]
   showPanicButtons?: boolean
   disableLogs?: boolean
