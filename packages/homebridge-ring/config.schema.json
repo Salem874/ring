@@ -130,6 +130,7 @@
       "onlyDeviceTypes": {
         "title": "Device Types",
         "type": "array",
+        "description": "Only show these device types in HomeKit. Type each value exactly, for example security-panel (alarm), sensor.contact (door/window sensors) or hp_cam_v1 (floodlight cams). See the README for the full list.",
         "items": {
           "type": "string"
         }
