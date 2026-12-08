@@ -69,6 +69,20 @@ export class Camera extends BaseDataAccessory<RingCamera> {
       })
     }
 
+    if (!config.hideCameraMotionSensor && config.showOfflineCameraFault) {
+      this.registerObservableCharacteristic({
+        characteristicType: Characteristic.StatusFault,
+        serviceType: Service.MotionSensor,
+        onValue: device.onData.pipe(
+          map(() =>
+            device.isOffline
+              ? Characteristic.StatusFault.GENERAL_FAULT
+              : Characteristic.StatusFault.NO_FAULT,
+          ),
+        ),
+      })
+    }
+
     if (device.isDoorbot) {
       this.registerObservableCharacteristic({
         characteristicType: Characteristic.ProgrammableSwitchEvent,

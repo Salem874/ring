@@ -121,4 +121,47 @@ describe('Camera', () => {
     expect(await light.handleGetRequest()).toBe(true)
     expect(device.requestUpdate).toHaveBeenCalledTimes(1)
   })
+  it('shows an offline camera as faulty only when showOfflineCameraFault is on', () => {
+    const on = initAccessory(
+        Camera,
+        mockRingCamera({ alerts: { connection: 'offline' } }),
+        'Cam On',
+        'camera-fault-on',
+        { showOfflineCameraFault: true } as any,
+      ),
+      off = initAccessory(
+        Camera,
+        mockRingCamera({ alerts: { connection: 'offline' } }),
+        'Cam Off',
+        'camera-fault-off',
+      ),
+      fault = (a: typeof on) =>
+        a.platformAccessory
+          .getService(hap.Service.MotionSensor)!
+          .testCharacteristic(hap.Characteristic.StatusFault)
+
+    expect(
+      on.platformAccessory
+        .getService(hap.Service.MotionSensor)!
+        .getCharacteristic(hap.Characteristic.StatusFault).value,
+    ).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT)
+    expect(fault(off)).toBe(false)
+  })
+
+  it('clears the fault when the camera comes back online', () => {
+    const device = mockRingCamera({ alerts: { connection: 'offline' } }),
+      { platformAccessory } = initAccessory(
+        Camera,
+        device,
+        'Cam',
+        'camera-fault-clear',
+        { showOfflineCameraFault: true } as any,
+      ),
+      statusFault = platformAccessory
+        .getService(hap.Service.MotionSensor)!
+        .getCharacteristic(hap.Characteristic.StatusFault)
+
+    device.updateData({ alerts: { connection: 'online' } })
+    expect(statusFault.value).toBe(hap.Characteristic.StatusFault.NO_FAULT)
+  })
 })
