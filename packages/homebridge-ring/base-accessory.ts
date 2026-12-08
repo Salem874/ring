@@ -1,7 +1,7 @@
 import { hap } from './hap.ts'
 import { shareReplay, take } from 'rxjs/operators'
 import type { Observable } from 'rxjs'
-import { firstValueFrom } from 'rxjs'
+import { firstValueFrom, retry, timer } from 'rxjs'
 import type { RingPlatformConfig } from './config.ts'
 import { debug } from './config.ts'
 import type {
@@ -92,23 +92,26 @@ export abstract class BaseAccessory<T extends { name: string }> {
   }) {
     const service = this.getService(serviceType, name, serviceSubType),
       characteristic = service.getCharacteristic(characteristicType),
-      onCachedValue = onValue.pipe(shareReplay(1))
+      // If the source fails, log it and try again after a pause rather than
+      // freezing this characteristic (or letting rxjs crash Homebridge).
+      onCachedValue = onValue.pipe(
+        retry({
+          delay: (e) => {
+            logError(
+              `Could not update ${this.device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
+            )
+            return timer(30_000)
+          },
+        }),
+        shareReplay(1),
+      )
 
     let setRequestId = 0,
       lastReported: U | undefined
 
-    onCachedValue.subscribe({
-      next: (value) => {
-        lastReported = value
-        characteristic.updateValue(value)
-      },
-      error: (e) => {
-        // Without this, rxjs rethrows the error as an uncaught exception,
-        // which can crash Homebridge. Keep the last value shown instead.
-        logError(
-          `Could not update ${this.device.name} ${characteristic.displayName}: ${e?.message ?? e}`,
-        )
-      },
+    onCachedValue.subscribe((value) => {
+      lastReported = value
+      characteristic.updateValue(value)
     })
 
     if (requestUpdate) {

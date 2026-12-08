@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Subject } from 'rxjs'
+import { defer, of, Subject } from 'rxjs'
 import { useLogger } from 'ring-client-api/util'
 import type { PlatformAccessory } from 'homebridge'
 import { BaseAccessory } from '../base-accessory.ts'
@@ -10,6 +10,7 @@ class TestAccessory extends BaseAccessory<{ name: string }> {
   readonly device = { name: 'Test Device' }
   readonly config: RingPlatformConfig = emptyConfig
   readonly onValue = new Subject<boolean>()
+  subscriptions = 0
   readonly accessory: PlatformAccessory
 
   constructor(
@@ -22,7 +23,8 @@ class TestAccessory extends BaseAccessory<{ name: string }> {
     this.registerObservableCharacteristic({
       characteristicType: hap.Characteristic.On,
       serviceType: hap.Service.Switch,
-      onValue: this.onValue,
+      // the first subscription follows onValue; a re-subscription after an error reports false
+      onValue: defer(() => (this.subscriptions++ ? of(false) : this.onValue)),
       setValue,
     })
   }
@@ -78,21 +80,32 @@ describe('BaseAccessory error handling and logs', () => {
     return { infos, errors }
   }
 
-  it('logs one line instead of crashing when a value update throws', () => {
-    const { errors } = captureLogs(),
-      platformAccessory = createPlatformAccessory('Test', 'base-err'),
-      accessory = new TestAccessory(platformAccessory, vi.fn())
-    accessory.initBase()
-    const on = platformAccessory
-      .getService(hap.Service.Switch)!
-      .getCharacteristic(hap.Characteristic.On)
+  it('logs, pauses and recovers instead of crashing or freezing when a value source fails', async () => {
+    vi.useFakeTimers()
+    try {
+      const { errors } = captureLogs(),
+        platformAccessory = createPlatformAccessory('Test', 'base-err'),
+        accessory = new TestAccessory(platformAccessory, vi.fn())
+      accessory.initBase()
+      const on = platformAccessory
+        .getService(hap.Service.Switch)!
+        .getCharacteristic(hap.Characteristic.On)
 
-    accessory.onValue.next(true)
-    expect(on.value).toBe(true)
-    expect(() => accessory.onValue.error(new Error('bad value'))).not.toThrow()
+      accessory.onValue.next(true)
+      expect(on.value).toBe(true)
+      expect(() =>
+        accessory.onValue.error(new Error('bad value')),
+      ).not.toThrow()
+      expect(errors).toEqual(['Could not update Test Device On: bad value'])
+      expect(on.value).toBe(true)
 
-    expect(errors).toEqual(['Could not update Test Device On: bad value'])
-    expect(on.value).toBe(true)
+      // after the pause the source is subscribed again and updates continue
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(accessory.subscriptions).toBe(2)
+      expect(on.value).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('names the device and characteristic when a command fails, then logs the raw error', async () => {

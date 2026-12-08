@@ -75,6 +75,10 @@ describe('BaseDataAccessory', () => {
     ).not.toThrow()
     expect(errors).toEqual(['Could not update Lamp On: cannot read'])
     expect(on.value).toBe(true)
+
+    // the characteristic must keep following later good values
+    device.onData.next({ on: false })
+    expect(on.value).toBe(false)
   })
 
   it('names the device and characteristic when a command fails', async () => {
