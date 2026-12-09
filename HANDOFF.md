@@ -67,5 +67,7 @@ Sonnet/Haiku build. Preferences become settings with today's behaviour as the de
 boundaries, keep going. Do not delete caches without reviewed candidates and owner approval.
 
 ## Disk
-About 5 GB sits in `.claude/worktrees` (11 agent worktrees, each ~470 MB, all clean, branches pushed
-except the three above). A cache review was under way; see the reply in the session.
+On 2026-12-09 the owner approved deleting `node_modules` in the 11 worktrees under `.claude/worktrees`
+(about 5 GB freed; worktrees, branches and commits untouched). Before running tests in any of them:
+`pnpm install && pnpm run build`. Other caches on the machine (uv, puppeteer, Homebrew, Edge, Codex)
+are not from this project and were left alone.
