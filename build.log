@@ -1,0 +1,18 @@
+$ turbo run build
+
+   • turbo 2.11.10
+   • Packages in scope: eslint-config-shared, examples, homebridge-ring, ring-client-api, tsconfig
+   • Running build in 5 packages
+   • Remote caching disabled
+
+ring-client-api:build: cache hit, replaying logs 563765080d403cd0
+ring-client-api:build: $ rm -rf lib && tsc --declaration && chmod +x ./lib/ring-*-cli.js && rm -rf ./lib/test
+homebridge-ring:build: cache hit, replaying logs b96ff17e251b6a38
+homebridge-ring:build: $ rm -rf lib && tsc && cp -r ./homebridge-ui/public ./lib/homebridge-ui/public/ && rm -rf ./lib/test
+examples:build: cache hit, replaying logs 574cb3db8bb40013
+examples:build: $ tsc --noEmit
+
+ Tasks:    3 successful, 3 total
+Cached:    3 cached, 3 total
+  Time:    28ms >>> FULL TURBO
+
